@@ -1,0 +1,68 @@
+name: keep-sorted 101 contribution preflight
+on:
+  push:
+    branches: [codex/preflight-keep-sorted-101]
+permissions:
+  contents: read
+env:
+  BASE_SHA: 7c5a2b260971cd894be95b45848788ecebe18d72
+  PATCH_SHA: c315002dccfcf5f72607e955a08a85af49b521e9
+jobs:
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Preserve repository line endings
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PATCH_SHA }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact contribution and base
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$PATCH_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          git show -s --format='%H %P'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - run: go version
+      - run: go build -v .
+      - run: go test -v ./...
+      - name: Run the README sorting example
+        shell: bash
+        run: |
+          set -eo pipefail
+          fixture=$(mktemp -d)
+          awk '/^# keep-sorted start by_regex=\[/ { copy=1 } copy { print } copy && /^# keep-sorted end$/ { exit }' README.md > "$fixture/expected.txt"
+          test "$(wc -l < "$fixture/expected.txt")" -eq 5
+          awk 'NR==1 { print; next } NR<5 { rows[NR]=$0; next } { print rows[4]; print rows[3]; print rows[2]; print }' "$fixture/expected.txt" > "$fixture/unsorted.txt"
+          go run . - < "$fixture/unsorted.txt" | diff -u "$fixture/expected.txt" -
+          go run . --mode=lint "$fixture/expected.txt"
+  pre-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PATCH_SHA }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact contribution and base
+        run: |
+          test "$(git rev-parse HEAD)" = "$PATCH_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          git show -s --format='%H %P'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pre-commit/action@v3.0.0
